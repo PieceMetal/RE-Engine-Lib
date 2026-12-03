@@ -442,6 +442,7 @@ namespace ReeLib.Mot
         LoadVector3sXYAxis28Bit,
         LoadVector3sYZAxis28Bit,
         LoadVector3sZXAxis28Bit,
+        LoadVector3sZXAxis16Bit,
     }
 
     public enum QuaternionDecompression
@@ -565,7 +566,7 @@ namespace ReeLib.Mot
                         Vector3Decompression.LoadVector3sZXAxis28Bit or Vector3Decompression.LoadVector3sYZAxis28Bit or Vector3Decompression.LoadVector3sXYAxis28Bit or
                         Vector3Decompression.LoadVector3sZXAxis24Bit or Vector3Decompression.LoadVector3sYZAxis24Bit or Vector3Decompression.LoadVector3sXYAxis24Bit or
                         Vector3Decompression.LoadVector3sXYAxis20Bit or Vector3Decompression.LoadVector3sYZAxis20Bit or Vector3Decompression.LoadVector3sZXAxis20Bit or
-                        Vector3Decompression.LoadVector3sXYAxis16Bit or Vector3Decompression.LoadVector3sXZAxis16Bit or Vector3Decompression.LoadVector3sYZAxis16Bit or
+                        Vector3Decompression.LoadVector3sXYAxis16Bit or Vector3Decompression.LoadVector3sXZAxis16Bit or Vector3Decompression.LoadVector3sYZAxis16Bit or Vector3Decompression.LoadVector3sZXAxis16Bit or
                         Vector3Decompression.LoadVector3sYZAxis12Bit or Vector3Decompression.LoadVector3sXZAxis12Bit or Vector3Decompression.LoadVector3sXYAxis12Bit or
                         Vector3Decompression.LoadVector3sYZAxis8Bit or Vector3Decompression.LoadVector3sXZAxis8Bit or Vector3Decompression.LoadVector3sXYAxis8Bit
                     )
@@ -897,8 +898,16 @@ namespace ReeLib.Mot
 
         public Vector3Decompression TranslationCompressionType
         {
-            get => (MotVersion <= MotVersion.RE2_DMC5 ? TranslationDictDmc5 : TranslationDict).GetValueOrDefault(Compression);
-            set => Compression = (MotVersion <= MotVersion.RE2_DMC5 ? TranslationDictDmc5 : TranslationDict).FirstOrDefault(kv => kv.Value == value).Key;
+            // DD2's updated MOT 993 uses Z,X payload order for 0x47000, with Y
+            // stored as the constant component. Keep legacy Y,Z decoding intact.
+            get => MotVersion == MotVersion.Pragmata && Compression == 0x47000
+                ? Vector3Decompression.LoadVector3sZXAxis16Bit
+                : (MotVersion <= MotVersion.RE2_DMC5 ? TranslationDictDmc5 : TranslationDict).GetValueOrDefault(Compression);
+            set => Compression = MotVersion == MotVersion.Pragmata && value == Vector3Decompression.LoadVector3sZXAxis16Bit
+                ? 0x47000
+                : MotVersion == MotVersion.Pragmata && value == Vector3Decompression.LoadVector3sYZAxis16Bit
+                    ? 0 // Version conversion: use full vectors rather than reinterpret Y,Z as Z,X.
+                    : (MotVersion <= MotVersion.RE2_DMC5 ? TranslationDictDmc5 : TranslationDict).FirstOrDefault(kv => kv.Value == value).Key;
         }
 
         public QuaternionDecompression RotationCompressionType
@@ -1174,6 +1183,13 @@ namespace ReeLib.Mot
                             translation.X = unpackData[0] * (handler.Read<ushort>() * (1f / 0xFFFF)) + unpackData[2];
                             translation.Y = unpackData[3];
                             translation.Z = unpackData[1] * (handler.Read<ushort>() * (1f / 0xFFFF)) + unpackData[4];
+                            break;
+                        }
+                    case Vector3Decompression.LoadVector3sZXAxis16Bit:
+                        {
+                            translation.Z = unpackData[0] * (handler.Read<ushort>() * (1f / 0xFFFF)) + unpackData[4];
+                            translation.X = unpackData[1] * (handler.Read<ushort>() * (1f / 0xFFFF)) + unpackData[2];
+                            translation.Y = unpackData[3];
                             break;
                         }
                     case Vector3Decompression.LoadVector3sYZAxis16Bit:
@@ -1475,6 +1491,12 @@ namespace ReeLib.Mot
                         {
                             handler.Write((ushort)MathF.Round((translation.X - unpackData[2]) / unpackData[0] * 0xFFFF));
                             handler.Write((ushort)MathF.Round((translation.Z - unpackData[4]) / unpackData[1] * 0xFFFF));
+                            break;
+                        }
+                    case Vector3Decompression.LoadVector3sZXAxis16Bit:
+                        {
+                            handler.Write((ushort)MathF.Round((translation.Z - unpackData[4]) / unpackData[0] * 0xFFFF));
+                            handler.Write((ushort)MathF.Round((translation.X - unpackData[2]) / unpackData[1] * 0xFFFF));
                             break;
                         }
                     case Vector3Decompression.LoadVector3sYZAxis16Bit:
@@ -2051,6 +2073,7 @@ namespace ReeLib.Mot
                         unpackData[0] = scale.X; unpackData[1] = scale.Z;
                         SetVector(unpackData, 2, min);
                         break;
+                    case Vector3Decompression.LoadVector3sZXAxis16Bit:
                     case Vector3Decompression.LoadVector3sZXAxis20Bit:
                     case Vector3Decompression.LoadVector3sZXAxis24Bit:
                     case Vector3Decompression.LoadVector3sZXAxis28Bit:
